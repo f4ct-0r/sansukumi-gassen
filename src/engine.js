@@ -1,4 +1,4 @@
-// 三手合戦：審判（ホストの端末だけで動く状態機械）
+// 三す組合戦：審判（ホストの端末だけで動く状態機械）
 // 状態は JSON にできる形だけで持ち、localStorage に保存して再開できるようにする。
 import {
   UNITS, START_TROOPS, TIMERS, DISCONNECT_WAIT,

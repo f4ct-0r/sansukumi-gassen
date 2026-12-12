@@ -1,4 +1,4 @@
-// 三手合戦：画面と通信のつなぎ込み
+// 三す組合戦：画面と通信のつなぎ込み
 // 表示はすべて textContent / createTextNode で行い、innerHTML は使わない。
 import './polyfill.js';
 import * as L from './logic.js';
@@ -212,9 +212,9 @@ function saveRecordIfEnded(v) {
   store.set('records', list.slice(0, 200));
 }
 function exportRecords() {
-  const data = JSON.stringify({ app: 'sante-gassen', records: records() }, null, 2);
+  const data = JSON.stringify({ app: 'sansukumi-gassen', records: records() }, null, 2);
   const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-  const a = h('a', { href: url, download: 'sante-records.json' });
+  const a = h('a', { href: url, download: 'sansukumi-gassen-records.json' });
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -611,12 +611,15 @@ function makeEditor(o) {
 // ---------------- 画面：ホーム ----------------
 function topBar() {
   return h('header', { class: 'top' },
-    h('h1', null, '三手合戦', h('small', null, '（仮称）')),
-    h('button', { class: 'chip' + (soundOn ? ' on' : ''), 'data-test': 'sound', on: { click: () => {
+    h('h1', null, '三す組合戦', h('small', null, 'さんすくみがっせん')),
+    h('button', { class: 'chip' + (soundOn ? ' on' : ''), 'data-test': 'sound', on: { click: (e) => {
       soundOn = !soundOn;
       store.set('sound', soundOn);
       if (soundOn) sfx('submit');
-      render();
+      // 部屋の画面では上の帯を作り直さないので、ボタン自身の表示を書き換える
+      const btn = e.currentTarget;
+      btn.textContent = soundOn ? '音：オン' : '音：オフ';
+      btn.classList.toggle('on', soundOn);
     } } }, soundOn ? '音：オン' : '音：オフ'));
 }
 

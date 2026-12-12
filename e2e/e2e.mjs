@@ -233,7 +233,7 @@ async function checkLeaks(pages) {
 }
 
 try {
-  console.log('三手合戦 通しテスト');
+  console.log('三す組合戦 通しテスト');
   // ---------- 部屋を作る → 参加 ----------
   const host = await openPage('a', '&tscale=0.05&dscale=0.15&testcards=gunshi,fukuhei,tenyomi');
   await host.fill('[data-test=name]', 'ホスト<b>太郎</b>');
@@ -243,6 +243,11 @@ try {
   const invite = await host.inputValue('[data-test=invite]');
   assert.ok(invite.endsWith('#' + code) && !invite.includes('who='));
   ok('部屋を作る（コード ' + code + '・招待リンク）');
+  await host.click('[data-test=sound]');
+  assert.equal((await host.textContent('[data-test=sound]')).trim(), '音：オン');
+  await host.click('[data-test=sound]');
+  assert.equal((await host.textContent('[data-test=sound]')).trim(), '音：オフ');
+  ok('部屋の画面で、音のボタンの表示がオン／オフで切り替わる');
 
   const pb = await openPage('b', '', code);
   await pb.fill('[data-test=name]', 'ビーさん名前がとても長い人の名前ですよ二十文字以上');

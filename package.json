@@ -1,7 +1,7 @@
 {
-  "name": "sante-gassen",
+  "name": "sansukumi-gassen",
   "version": "1.0.0",
-  "description": "三手合戦（仮称）",
+  "description": "三す組合戦（さんすくみがっせん）",
   "scripts": {
     "test": "node --test",
     "build": "node build-web.js",
