@@ -119,8 +119,8 @@ function phaseDuration(s, phase) {
   const t = TIMERS[s.settings.timer];
   const ts = s.debug.tscale || 1;
   const ds = s.debug.dscale || 1;
-  if (phase === 'roundResult') return 3200 * ds;
-  if (phase === 'battleEnd') return 5000 * ds;
+  if (phase === 'roundResult') return 6800 * ds;
+  if (phase === 'battleEnd') return 5500 * ds;
   if (!t) return null;
   if (phase === 'round') return t.pick * ts;
   if (['choose', 'alloc', 'adjust', 'gunshi'].includes(phase)) return t.alloc * ts;

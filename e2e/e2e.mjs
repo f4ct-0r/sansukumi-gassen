@@ -41,7 +41,7 @@ async function checkLayout(p, tag) {
 }
 
 // ---------- 自動で遊ぶ人（画面のボタンを押す） ----------
-const stats = { gunshiUI: false, fukuheiUI: false, fukuheiHidden: false, tenyomiUI: false, tenyomiShown: false, predicted: 0, sliders: 0, phases: new Set() };
+const stats = { dragged: 0, minChecked: false, focusChecked: false, gunshiUI: false, fukuheiUI: false, fukuheiHidden: false, tenyomiUI: false, tenyomiShown: false, predicted: 0, sliders: 0, phases: new Set() };
 async function playStep(p) {
   const v = await getView(p);
   if (!v) return;
@@ -69,18 +69,38 @@ async function playStep(p) {
   }
   if (v.phase === 'alloc' && !b.mine.alloc) {
     await p.waitForSelector('[data-test=editor]');
+    const total = b.totals[b.role];
+    if (!stats.minChecked) {
+      // 仕切りを左端まで引っぱっても、1隊は最低5%
+      const m = await p.locator('[data-test=meter]').boundingBox();
+      const hb = await p.locator('[data-test=h1]').boundingBox();
+      await p.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+      await p.mouse.down();
+      await p.mouse.move(m.x - 30, hb.y + hb.height / 2, { steps: 6 });
+      await p.mouse.up();
+      assert.equal(Number(await p.textContent('[data-test=num-K]')), Math.floor(total * 0.05));
+      stats.minChecked = true;
+      stats.dragged++;
+      await p.click('[data-test=even]');
+    }
     const times = Math.floor(Math.random() * 6);
-    for (let i = 0; i < times; i++) await p.click('[data-test=plus-K]');
+    for (let i = 0; i < times; i++) await p.click('[data-test=h1-r]');
     if (Math.random() < 0.5) {
-      await p.locator('[data-test=range-Y]').fill(String(Math.floor(b.totals[b.role] * 0.4)));
-      stats.sliders++;
+      // 仕切り（弓｜槍）を指でドラッグ
+      const hb = await p.locator('[data-test=h2]').boundingBox();
+      await p.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+      await p.mouse.down();
+      await p.mouse.move(hb.x + hb.width / 2 + (Math.random() < 0.5 ? -50 : 40), hb.y + hb.height / 2, { steps: 5 });
+      await p.mouse.up();
+      stats.dragged++;
     }
     const mine = b.card && b.card.holder === b.role ? b.card.id : null;
     if (mine === 'fukuhei') { await p.click('[data-test=show-Y]'); stats.fukuheiUI = true; }
     if (mine === 'tenyomi') { await p.click('[data-test=hazard-S]'); stats.tenyomiUI = true; }
-    // 合計が保たれていること（画面の数字）
-    const nums = await Promise.all(['K', 'Y', 'S'].map((u) => p.textContent(`[data-test=num-${u}]`)));
-    assert.equal(nums.reduce((s, x) => s + Number(x), 0), b.totals[b.role]);
+    // 合計が保たれ、どの隊も5%以上であること（画面の数字）
+    const nums = (await Promise.all(['K', 'Y', 'S'].map((u) => p.textContent(`[data-test=num-${u}]`)))).map(Number);
+    assert.equal(nums.reduce((s, x) => s + x, 0), total);
+    assert.ok(nums.every((x) => x >= Math.floor(total * 0.05)));
     await p.click('[data-test=submit]');
     p.lastKey = key;
     return;
@@ -88,8 +108,8 @@ async function playStep(p) {
   if (v.phase === 'adjust') {
     const oppCard = b.card && b.card.holder !== b.role ? b.card.id : null;
     if (oppCard === 'fukuhei' && b.opp.revealed) {
-      const t = await p.textContent('[data-test=opp-revealed]');
-      if ((t.match(/？/g) || []).length === 2) stats.fukuheiHidden = true;
+      const t = await p.textContent('[data-test=opp-meter]');
+      if (t.includes('？（2隊）')) stats.fukuheiHidden = true;
     }
     if (b.card && b.card.id === 'tenyomi' && b.hazard === 'S' && b.hazardBy === 'tenyomi') {
       const t = await p.textContent('[data-test=hazard]');
@@ -99,7 +119,9 @@ async function playStep(p) {
     if (!isG && !b.mine.adjusted) {
       await p.waitForSelector('[data-test=editor]');
       if (Math.random() < 0.5) {
-        for (let i = 0; i < 30; i++) await p.click('[data-test=plus-Y]'); // 2割を超えようとしても止まる
+        for (let i = 0; i < 30; i++) await p.click('[data-test=h1-r]'); // 2割を超えようとしても止まる
+        const left = Number(await p.textContent('.budget'));
+        assert.ok(left >= 0);
         await p.click('[data-test=submit]');
       } else {
         await p.click('[data-test=skip]');
@@ -109,9 +131,11 @@ async function playStep(p) {
     return;
   }
   if (v.phase === 'gunshi' && b.card.holder === b.role) {
-    await p.waitForSelector('[data-test=opp-final]');
+    await p.waitForSelector('[data-test=editor]');
+    const t = await p.textContent('[data-test=editor]');
+    assert.ok(t.includes('軍師で見えています'));
     stats.gunshiUI = true;
-    await p.click('[data-test=plus-S]');
+    await p.click('[data-test=h2-l]');
     await p.click('[data-test=submit]');
     p.lastKey = key;
     return;
@@ -121,6 +145,12 @@ async function playStep(p) {
     const u = free[Math.floor(Math.random() * free.length)];
     await p.click(`[data-test=pick-${u}]`);
     p.lastKey = key;
+    if (!stats.focusChecked) {
+      // 隊を出したら、比べ合いの画面だけになる
+      await p.waitForSelector('[data-test=stage]');
+      const sc = await p.locator('[data-test=score]').count();
+      if (sc === 0) stats.focusChecked = true;
+    }
   }
 }
 async function playUntil(pages, cond, ms = 240000, hooks = null) {
@@ -231,6 +261,7 @@ try {
   await host.screenshot({ path: 'e2e/shots/lobby.png', fullPage: true });
 
   // ---------- 設定 ----------
+  assert.ok((await host.textContent('[data-test=set-attacks]')).includes('自動（2回）')); // 3人なら2回
   await host.selectOption('[data-test=set-attacks]', '2');
   await host.selectOption('[data-test=set-timer]', 'none');
   await host.selectOption('[data-test=set-rate]', '25');
@@ -308,6 +339,12 @@ try {
   await host.screenshot({ path: 'e2e/shots/result.png', fullPage: true });
   await checkLayout(host, 'result');
 
+  assert.ok(stats.minChecked && stats.dragged > 1);
+  ok(`陣形の入力：1本のメーターの仕切りをドラッグ（${stats.dragged}回）・1隊は最低5%・合計は保たれる`);
+  assert.ok(stats.focusChecked);
+  ok('隊を出したら、比べ合いの画面だけになる');
+  const rpsText = await pb.textContent('body');
+  assert.ok(rpsText.includes('✊'));
   assert.ok(stats.gunshiUI, '軍師の後出しが画面に出た');
   ok('札：軍師（相手の最終的な分け方を見て直す）');
   assert.ok(stats.fukuheiUI && stats.fukuheiHidden, '伏兵');

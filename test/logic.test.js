@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   beats, relation, resolveRound, battleWinner, validateAlloc, validateAdjust, adjustLimit,
   stealAmount, dealCard, ranks, rollHazard, engunBonus, evenAlloc, sanitizeName, NORMAL_CARDS,
-  defaultAttacks, defaultRate,
+  defaultAttacks, defaultRate, minUnit,
 } from '../src/logic.js';
 
 const seq = (...xs) => { let i = 0; return () => xs[i++ % xs.length]; };
@@ -66,8 +66,13 @@ test('引き分けがあるときの決め方：勝ち数→兵の合計→守�
   assert.equal(battleWinner([{ win: null, aa: 10, ad: 10 }, { win: null, aa: 10, ad: 10 }, { win: null, aa: 10, ad: 10 }]), 'd');
 });
 
-test('分け方の検査：合計・整数・負の数', () => {
-  assert.ok(validateAlloc({ K: 500, Y: 500, S: 0 }, 1000));
+test('分け方の検査：合計・整数・負の数・最低5%', () => {
+  assert.ok(validateAlloc({ K: 500, Y: 450, S: 50 }, 1000));
+  assert.ok(!validateAlloc({ K: 500, Y: 500, S: 0 }, 1000)); // 0の隊はだめ
+  assert.ok(!validateAlloc({ K: 500, Y: 451, S: 49 }, 1000)); // 5%未満
+  assert.equal(minUnit(1000), 50);
+  assert.equal(minUnit(1234), 61);
+  assert.equal(minUnit(10), 1);
   assert.ok(!validateAlloc({ K: 500, Y: 499, S: 0 }, 1000));
   assert.ok(!validateAlloc({ K: 500.5, Y: 499.5, S: 0 }, 1000));
   assert.ok(!validateAlloc({ K: 1100, Y: -100, S: 0 }, 1000));
@@ -84,6 +89,9 @@ test('直しの検査：2割まで、超えたら捨てる', () => {
   assert.equal(adjustLimit(1234), 246);
   assert.ok(validateAdjust(prev, { K: 600, Y: 200, S: 200 }, 1000)); // +200
   assert.ok(validateAdjust(prev, { K: 500, Y: 400, S: 100 }, 1000)); // +100 +100
+  // 直した後も5%以上（動かす量は2割以内でも、40の隊はだめ）
+  assert.ok(validateAdjust({ K: 400, Y: 400, S: 200 }, { K: 540, Y: 410, S: 50 }, 1000));
+  assert.ok(!validateAdjust({ K: 400, Y: 400, S: 200 }, { K: 550, Y: 410, S: 40 }, 1000));
   assert.ok(!validateAdjust(prev, { K: 601, Y: 200, S: 199 }, 1000)); // +201
   assert.ok(!validateAdjust(prev, { K: 500, Y: 401, S: 100 }, 1000)); // 合計が違う
   assert.ok(validateAdjust(prev, prev, 1000));
@@ -197,6 +205,6 @@ test('その他：均等割り、名前の切り詰め、初期値', () => {
   assert.equal(sanitizeName('あ'.repeat(30)).length, 20);
   assert.equal(sanitizeName('  '), '名無し');
   assert.equal(sanitizeName(5), '名無し');
-  assert.deepEqual([2, 3, 4, 5, 6].map(defaultAttacks), [5, 3, 3, 2, 2]);
+  assert.deepEqual([2, 3, 4, 5, 6].map(defaultAttacks), [3, 2, 2, 1, 1]);
   assert.deepEqual([2, 3, 6].map(defaultRate), [10, 20, 20]);
 });

@@ -94,10 +94,11 @@ function sv(tag, attrs, ...kids) {
 }
 const clear = (el) => { while (el.firstChild) el.removeChild(el.firstChild); return el; };
 
-// ---------------- 効果音（Web Audio で作る） ----------------
+// ---------------- 効果音（Web Audio で作る。音のファイルは使わない） ----------------
 let soundOn = !!store.get('sound', false);
 let actx = null;
-function tone(freq, start, dur, type = 'sine', vol = 0.12, endFreq = null) {
+let noiseBuf = null;
+function tone(freq, start, dur, type = 'sine', vol = 0.12, endFreq = null, filter = null) {
   const t0 = actx.currentTime + start;
   const o = actx.createOscillator();
   const g = actx.createGain();
@@ -105,11 +106,43 @@ function tone(freq, start, dur, type = 'sine', vol = 0.12, endFreq = null) {
   o.frequency.setValueAtTime(freq, t0);
   if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, t0 + dur);
   g.gain.setValueAtTime(0.0001, t0);
-  g.gain.exponentialRampToValueAtTime(vol, t0 + 0.01);
+  g.gain.exponentialRampToValueAtTime(vol, t0 + Math.min(0.03, dur / 3));
   g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  o.connect(g).connect(actx.destination);
+  let node = o;
+  if (filter) {
+    const f = actx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = filter;
+    o.connect(f);
+    node = f;
+  }
+  node.connect(g).connect(actx.destination);
   o.start(t0);
-  o.stop(t0 + dur + 0.02);
+  o.stop(t0 + dur + 0.05);
+}
+function noise(start, dur, vol, type, freq) {
+  if (!noiseBuf) {
+    noiseBuf = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const t0 = actx.currentTime + start;
+  const src = actx.createBufferSource();
+  src.buffer = noiseBuf;
+  const f = actx.createBiquadFilter();
+  f.type = type;
+  f.frequency.value = freq;
+  const g = actx.createGain();
+  g.gain.setValueAtTime(vol, t0);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(f).connect(g).connect(actx.destination);
+  src.start(t0);
+  src.stop(t0 + dur + 0.05);
+}
+// 太鼓
+function drum(start, vol = 0.5) {
+  tone(110, start, 0.45, 'sine', vol, 45);
+  noise(start, 0.12, vol * 0.5, 'lowpass', 400);
 }
 function sfx(kind) {
   if (!soundOn) return;
@@ -117,13 +150,22 @@ function sfx(kind) {
     if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state === 'suspended') actx.resume();
     switch (kind) {
-      case 'click': tone(660, 0, 0.05, 'triangle', 0.08); break;
-      case 'submit': tone(520, 0, 0.08, 'triangle'); tone(780, 0.08, 0.1, 'triangle'); break;
-      case 'turn': tone(880, 0, 0.08); tone(880, 0.14, 0.08); break;
-      case 'reveal': tone(240, 0, 0.35, 'sawtooth', 0.06, 900); break;
-      case 'win': tone(523, 0, 0.12); tone(659, 0.12, 0.12); tone(784, 0.24, 0.25); break;
-      case 'lose': tone(392, 0, 0.18, 'triangle'); tone(262, 0.18, 0.3, 'triangle'); break;
-      case 'shrink': tone(500, 0, 0.3, 'square', 0.04, 160); break;
+      case 'click': tone(660, 0, 0.05, 'triangle', 0.06); break;
+      case 'submit': drum(0, 0.3); tone(780, 0.02, 0.08, 'triangle', 0.05); break;
+      case 'turn': drum(0, 0.35); drum(0.22, 0.35); break;
+      case 'horn': // 法螺貝ふうの合図
+        tone(196, 0, 1.1, 'sawtooth', 0.09, 186, 900);
+        tone(294, 0.05, 1.0, 'sawtooth', 0.04, 280, 900);
+        drum(0, 0.4); drum(0.5, 0.4); break;
+      case 'drum': drum(0, 0.45); break;
+      case 'clash': noise(0, 0.18, 0.35, 'highpass', 2200); tone(1400, 0, 0.12, 'square', 0.05, 700); drum(0, 0.4); break;
+      case 'shrink': tone(520, 0, 1.4, 'triangle', 0.06, 130); break;
+      case 'win': drum(0, 0.45); tone(523, 0.05, 0.16, 'triangle', 0.1); tone(659, 0.18, 0.16, 'triangle', 0.1); tone(784, 0.31, 0.4, 'triangle', 0.12); break;
+      case 'lose': drum(0, 0.3); tone(330, 0.05, 0.25, 'triangle', 0.08); tone(247, 0.3, 0.45, 'triangle', 0.08); break;
+      case 'kachidoki': // 勝鬨（太鼓3つ＋和音）
+        drum(0); drum(0.25); drum(0.5);
+        tone(392, 0.55, 0.7, 'sawtooth', 0.05, null, 1200); tone(523, 0.55, 0.7, 'sawtooth', 0.05, null, 1200); tone(659, 0.55, 0.7, 'sawtooth', 0.04, null, 1200);
+        break;
     }
   } catch { /* 音が出せない環境 */ }
 }
@@ -134,7 +176,7 @@ let view = null;
 let viewAt = 0;
 let banner = '';
 let prevPhaseKey = '';
-let animDone = new Set();
+const animDone = new Set();
 const app = document.getElementById('app');
 
 function setView(v) {
@@ -373,141 +415,157 @@ function startClient(code) {
 }
 
 // ---------------- 共通の部品 ----------------
+// 三すくみは、じゃんけんと同じ：騎兵＝グー、弓兵＝チョキ、槍兵＝パー
+const HAND = { K: '✊', Y: '✌️', S: '✋' };
+const HAND_NAME = { K: 'グー', Y: 'チョキ', S: 'パー' };
+const KANSUJI = ['一', '二', '三'];
+
 function unitBadge(u, opts = {}) {
-  return h('span', { class: `u ${u}${opts.lg ? ' lg' : ''}${opts.haz ? ' haz' : ''}`, title: UNIT_NAME[u] }, UNIT_CHAR[u]);
+  const size = opts.xl ? ' xl' : opts.lg ? ' lg' : '';
+  return h('span', { class: `u ${u}${size}${opts.haz ? ' haz' : ''}`, title: `${UNIT_NAME[u]}（${HAND_NAME[u]}）` },
+    UNIT_CHAR[u], h('span', { class: 'hd' }, HAND[u]));
 }
 const nameOf = (v, pid) => {
   const p = v.players.find((x) => x.pid === pid) || v.watchers.find((x) => x.pid === pid);
   return p ? p.name : '？';
 };
 
-function triangle(hazard) {
-  const pos = { K: [60, 16], Y: [102, 88], S: [18, 88] };
-  const col = { K: 'var(--K)', Y: 'var(--Y)', S: 'var(--S)' };
-  const arrow = (from, to) => {
-    const [x1, y1] = pos[from];
-    const [x2, y2] = pos[to];
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len = Math.hypot(dx, dy);
-    const ux = dx / len;
-    const uy = dy / len;
-    return sv('line', { x1: x1 + ux * 18, y1: y1 + uy * 18, x2: x2 - ux * 20, y2: y2 - uy * 20, stroke: '#786d5f', 'stroke-width': 2, 'marker-end': 'url(#ah)' });
-  };
-  const node = (u) => sv('g', {},
-    sv('circle', { cx: pos[u][0], cy: pos[u][1], r: 14, fill: col[u], stroke: hazard === u ? '#b7791f' : 'none', 'stroke-width': 4 }),
-    sv('text', { x: pos[u][0], y: pos[u][1] + 5, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 'bold', fill: '#fff' }, UNIT_CHAR[u]));
-  const svg = sv('svg', { width: 120, height: 106, viewBox: '0 0 120 106', role: 'img', 'aria-label': '相性：騎兵は弓兵に、弓兵は槍兵に、槍兵は騎兵に強い' },
-    sv('defs', {}, sv('marker', { id: 'ah', viewBox: '0 0 10 10', refX: 8, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse' },
-      sv('path', { d: 'M0,0 L10,5 L0,10 z', fill: '#786d5f' }))),
-    arrow('K', 'Y'), arrow('Y', 'S'), arrow('S', 'K'), node('K'), node('Y'), node('S'));
-  return h('div', { class: 'tri' }, svg,
-    h('div', { class: 'small muted' }, '矢印の先に強い', h('br'), '騎→弓→槍→騎', h('br'), '相性負けの隊は半分',
-      hazard ? [h('br'), h('b', null, `障害：${UNIT_NAME[hazard]}はすべてに負ける`)] : null));
+// 相性の小さな図：騎✊ → 弓✌ → 槍✋ → 騎✊（矢印の先に強い）
+function rpsLine(hazard) {
+  const it = (u) => h('span', { class: 'it' + (hazard === u ? ' haz' : '') }, unitBadge(u, { haz: hazard === u }), h('span', null, UNIT_NAME[u]));
+  const ar = () => h('span', { class: 'ar' }, '→');
+  return h('div', null,
+    h('div', { class: 'rps', 'data-test': 'rps' }, it('K'), ar(), it('Y'), ar(), it('S'), ar(), it('K')),
+    h('div', { class: 'small muted center' }, '騎✊グー・弓✌️チョキ・槍✋パー（じゃんけんと同じ。矢印の先に強い）'));
 }
 
+function cardPill(card, v) {
+  if (!card) return null;
+  return h('span', { class: 'pill card', title: CARDS[card.id].short }, `札「${CARDS[card.id].name}」${nameOf(v, v.battle[card.holder])}`);
+}
 function cardView(card, v) {
   if (!card) return null;
   const c = CARDS[card.id];
-  const holderPid = v.battle[card.holder];
   return h('div', { class: 'card' },
     h('div', { class: 'cn' }, c.name),
     h('div', { class: 'grow' },
-      h('div', { class: 'small muted' }, `${nameOf(v, holderPid)}の札（この戦いだけ）`),
+      h('div', { class: 'small muted' }, `${nameOf(v, v.battle[card.holder])}の札（この戦いだけ）`),
       h('div', { class: 'ce' }, c.short)));
 }
 
-function allocView(alloc, total, used = []) {
+// 1本のメーター（読むだけ）。alloc の値が null の隊は伏兵で隠れている。
+function meterView({ alloc, total, used = [], ghost = null, hazard = null, onPick = null, testId = null }) {
   const max = Math.max(1, total);
-  return h('div', { class: 'alloc-view' }, UNITS.map((u) => {
-    const n = alloc ? alloc[u] : null;
-    return h('div', { class: 'r' + (used.includes(u) ? ' used' : '') },
-      unitBadge(u),
-      h('div', { class: 'bar' }, h('i', { class: u, style: `width:${n == null ? 0 : (100 * n) / max}%` })),
-      h('div', { class: 'n' }, n == null ? '？' : String(n)));
-  }));
+  const known = UNITS.filter((u) => alloc && alloc[u] != null);
+  const unknown = alloc ? total - known.reduce((s, u) => s + alloc[u], 0) : total;
+  const m = h('div', { class: 'meter' + (onPick ? ' pick' : ''), 'data-test': testId });
+  for (const u of known) {
+    const w = (100 * alloc[u]) / max;
+    const isUsed = used.includes(u);
+    const kids = [h('span', { class: 'ch' }, UNIT_CHAR[u]), h('span', { class: 'ic' }, HAND[u]), h('span', { class: 'nm', 'data-test': testId ? `${testId}-${u}` : null }, String(alloc[u]))];
+    const cls = `seg ${u}${isUsed ? ' used' : ''}${w < 17 ? ' narrow' : ''}`;
+    const seg = onPick
+      ? h('button', { class: cls, style: `width:${w}%`, disabled: isUsed, 'data-test': 'pick-' + u, 'aria-label': `${UNIT_NAME[u]}を出す`, on: { click: () => onPick(u) } }, kids)
+      : h('div', { class: cls, style: `width:${w}%`, title: `${UNIT_NAME[u]}${hazard === u ? '（障害）' : ''}` }, kids);
+    m.appendChild(seg);
+  }
+  if (unknown > 0 && known.length < 3) {
+    m.appendChild(h('div', { class: 'seg unk', style: `width:${(100 * unknown) / max}%` }, alloc ? `？（${3 - known.length}隊）` : '？'));
+  }
+  if (ghost) addGhosts(m, ghost, max);
+  return m;
+}
+function addGhosts(m, ghost, max) {
+  for (const x of [ghost.K, ghost.K + ghost.Y]) m.appendChild(h('i', { class: 'ghost', style: `left:${(100 * x) / max}%`, title: '直す前の仕切り' }));
 }
 
-// ---------------- 分け方の入力 ----------------
+// ---------------- 分け方の入力：1本のメーターと仕切り2個 ----------------
 function makeEditor(o) {
-  // o: {total, start, orig, limit, submitLabel, onSubmit(alloc|null, extra), skip, extras:[{key,label,options}] }
+  // o: {title, total, start, orig, limit, submitLabel, onSubmit(alloc|null, extra), skip, extras:[{key,label}], before:[nodes]}
   let cur = { ...o.start };
-  let src = 'S';
   let step = 10;
   const extra = {};
-  const rows = {};
+  const min = L.minUnit(o.total);
   const moved = (a) => (o.orig ? L.movedAmount(o.orig, a) : 0);
-  const valid = (a) => UNITS.every((u) => a[u] >= 0) && (o.limit == null || moved(a) <= o.limit);
-
-  function apply(u, delta) {
-    const a = { ...cur };
-    const order = [src, ...UNITS.filter((x) => x !== src)].filter((x) => x !== u);
-    a[u] += delta;
-    if (delta > 0) {
-      let need = delta;
-      for (const x of order) {
-        const t = Math.min(need, a[x]);
-        a[x] -= t;
-        need -= t;
-      }
-      if (need > 0) return null;
-    } else {
-      a[order[0]] -= delta;
+  const valid = (a) => UNITS.every((u) => a[u] >= min) && (o.limit == null || moved(a) <= o.limit);
+  // 仕切りの位置 b1 = 騎, b2 = 騎+弓
+  const fromBounds = (b1, b2) => ({ K: b1, Y: b2 - b1, S: o.total - b2 });
+  function moveHandle(which, target) {
+    let b1 = cur.K;
+    let b2 = cur.K + cur.Y;
+    const from = which === 1 ? b1 : b2;
+    target = Math.round(target);
+    const dir = Math.sign(target - from);
+    let best = from;
+    for (let x = from + dir; dir !== 0 && (dir > 0 ? x <= target : x >= target); x += dir) {
+      const a = which === 1 ? fromBounds(x, b2) : fromBounds(b1, x);
+      if (!valid(a)) break;
+      best = x;
     }
-    return a;
-  }
-  function change(u, target) {
-    target = Math.max(0, Math.min(o.total, Math.round(target)));
-    const delta = target - cur[u];
-    if (delta) {
-      const sign = Math.sign(delta);
-      for (let d = Math.abs(delta); d > 0; d--) {
-        const c = apply(u, sign * d);
-        if (c && valid(c)) {
-          cur = c;
-          break;
-        }
-      }
-    }
+    if (which === 1) b1 = best; else b2 = best;
+    cur = fromBounds(b1, b2);
     update();
   }
 
+  const segs = {};
+  const nums = {};
+  const meter = h('div', { class: 'meter', 'data-test': 'meter' });
+  for (const u of UNITS) {
+    nums[u] = h('span', { class: 'nm', 'data-test': 'num-' + u });
+    segs[u] = h('div', { class: 'seg ' + u }, h('span', { class: 'ch' }, UNIT_CHAR[u]), h('span', { class: 'ic' }, HAND[u]), nums[u]);
+    meter.appendChild(segs[u]);
+  }
+  if (o.orig) addGhosts(meter, o.orig, o.total);
+  const hd1 = h('div', { class: 'handle', 'data-test': 'h1', role: 'slider', 'aria-label': '騎兵と弓兵の仕切り' });
+  const hd2 = h('div', { class: 'handle', 'data-test': 'h2', role: 'slider', 'aria-label': '弓兵と槍兵の仕切り' });
+  meter.append(hd1, hd2);
+  const valueAt = (clientX) => {
+    const r = meter.getBoundingClientRect();
+    return ((clientX - r.left) / r.width) * o.total;
+  };
+  for (const [hd, which] of [[hd1, 1], [hd2, 2]]) {
+    hd.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      hd.setPointerCapture(e.pointerId);
+      const mv = (ev) => moveHandle(which, valueAt(ev.clientX));
+      const up = () => { hd.removeEventListener('pointermove', mv); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up); };
+      hd.addEventListener('pointermove', mv);
+      hd.addEventListener('pointerup', up);
+      hd.addEventListener('pointercancel', up);
+    });
+  }
+  // メーターのどこかを押すと、近い方の仕切りがそこへ動く
+  meter.addEventListener('pointerdown', (e) => {
+    if (e.target === hd1 || e.target === hd2) return;
+    const x = valueAt(e.clientX);
+    const b1 = cur.K;
+    const b2 = cur.K + cur.Y;
+    moveHandle(Math.abs(x - b1) <= Math.abs(x - b2) ? 1 : 2, x);
+  });
+
+  const nudge = (which, label) => h('div', { class: 'nudge' },
+    h('button', { 'data-test': `h${which}-l`, 'aria-label': label + 'を左へ', on: { click: () => { sfx('click'); moveHandle(which, (which === 1 ? cur.K : cur.K + cur.Y) - step); } } }, '◀'),
+    h('span', null, label),
+    h('button', { 'data-test': `h${which}-r`, 'aria-label': label + 'を右へ', on: { click: () => { sfx('click'); moveHandle(which, (which === 1 ? cur.K : cur.K + cur.Y) + step); } } }, '▶'));
+
   const budgetEl = h('span', { class: 'budget' });
-  const hintEl = h('div', { class: 'small muted' });
-  const srcChips = {};
+  const sumEl = h('div', { class: 'small muted' });
   const stepChips = {};
   const extraChips = {};
   const submitBtn = h('button', { class: 'primary big', 'data-test': 'submit', on: { click: () => {
-    if (o.extras && o.extras.some((x) => !extra[x.key])) return;
+    if ((o.extras || []).some((x) => !extra[x.key])) return;
     sfx('submit');
     o.onSubmit({ ...cur }, { ...extra });
-  } } }, o.submitLabel || '決定');
+  } } }, o.submitLabel || 'この陣形で決定');
 
   const root = h('div', { class: 'panel editor', 'data-test': 'editor' },
     h('h2', null, o.title),
+    o.before || null,
     o.limit != null ? h('div', null, '動かせる兵：残り ', budgetEl, ` / ${o.limit}`) : null,
-    UNITS.map((u) => {
-      const range = h('input', { type: 'range', min: 0, max: o.total, step: 1, class: u, 'aria-label': UNIT_NAME[u], 'data-test': 'range-' + u,
-        on: { input: (e) => change(u, +e.target.value) } });
-      const num = h('div', { class: 'n', 'data-test': 'num-' + u });
-      const bar = h('i', { class: u });
-      rows[u] = { range, num, bar };
-      return h('div', { class: 'r' },
-        unitBadge(u),
-        h('div', null,
-          h('div', { class: 'ctl' },
-            h('button', { 'aria-label': UNIT_NAME[u] + 'を減らす', 'data-test': 'minus-' + u, on: { click: () => { sfx('click'); change(u, cur[u] - step); } } }, '−'),
-            range,
-            h('button', { 'aria-label': UNIT_NAME[u] + 'を増やす', 'data-test': 'plus-' + u, on: { click: () => { sfx('click'); change(u, cur[u] + step); } } }, '＋'),
-            num),
-          h('div', { class: 'bar' }, bar)));
-    }),
-    h('div', { class: 'row small' }, '増やした分を減らす隊：', UNITS.map((u) => {
-      srcChips[u] = h('button', { class: 'chip', on: { click: () => { src = u; update(); } } }, UNIT_NAME[u]);
-      return srcChips[u];
-    })),
-    hintEl,
-    h('div', { class: 'row small' }, '刻み：', [1, 10, 50].map((n) => {
+    h('div', { class: 'meter-wrap' }, meter),
+    h('div', { class: 'nudges' }, nudge(1, '騎｜弓'), nudge(2, '弓｜槍')),
+    h('div', { class: 'row small', style: 'margin-top:6px' }, '刻み：', [1, 10, 50].map((n) => {
       stepChips[n] = h('button', { class: 'chip', on: { click: () => { step = n; update(); } } }, String(n));
       return stepChips[n];
     }),
@@ -515,10 +573,11 @@ function makeEditor(o) {
     o.orig
       ? h('button', { class: 'chip', on: { click: () => { cur = { ...o.orig }; update(); } } }, '元に戻す')
       : h('button', { class: 'chip', 'data-test': 'even', on: { click: () => { cur = L.evenAlloc(o.total); update(); } } }, '均等')),
+    sumEl,
     (o.extras || []).map((x) => h('div', { class: 'row', style: 'margin-top:8px' },
       h('b', { class: 'small' }, x.label),
       UNITS.map((u) => {
-        extraChips[x.key + u] = h('button', { class: 'chip', 'data-test': `${x.key}-${u}`, on: { click: () => { extra[x.key] = u; update(); } } }, UNIT_NAME[u]);
+        extraChips[x.key + u] = h('button', { class: 'chip', 'data-test': `${x.key}-${u}`, on: { click: () => { extra[x.key] = u; update(); } } }, `${HAND[u]}${UNIT_NAME[u]}`);
         return extraChips[x.key + u];
       }))),
     h('div', { style: 'margin-top:10px' }, submitBtn),
@@ -526,11 +585,15 @@ function makeEditor(o) {
 
   function update() {
     for (const u of UNITS) {
-      rows[u].range.value = String(cur[u]);
-      rows[u].num.textContent = String(cur[u]);
-      rows[u].bar.style.width = `${(100 * cur[u]) / Math.max(1, o.total)}%`;
-      srcChips[u].classList.toggle('on', src === u);
+      const w = (100 * cur[u]) / Math.max(1, o.total);
+      segs[u].style.width = `${w}%`;
+      segs[u].classList.toggle('narrow', w < 17);
+      nums[u].textContent = String(cur[u]);
     }
+    hd1.style.left = `${(100 * cur.K) / o.total}%`;
+    hd2.style.left = `${(100 * (cur.K + cur.Y)) / o.total}%`;
+    hd1.setAttribute('aria-valuenow', String(cur.K));
+    hd2.setAttribute('aria-valuenow', String(cur.K + cur.Y));
     for (const n of [1, 10, 50]) stepChips[n].classList.toggle('on', step === n);
     for (const x of o.extras || []) for (const u of UNITS) extraChips[x.key + u].classList.toggle('on', extra[x.key] === u);
     if (o.limit != null) {
@@ -538,8 +601,7 @@ function makeEditor(o) {
       budgetEl.textContent = String(left);
       budgetEl.classList.toggle('zero', left <= 0);
     }
-    const alt = UNITS.filter((x) => x !== src);
-    hintEl.textContent = `合計 ${L.sumAlloc(cur)} / ${o.total}（いつも同じ）。増やした分は${UNIT_NAME[src]}から減らします（${UNIT_NAME[src]}自身を増やすときは${UNIT_NAME[alt[0]]}から）。`;
+    sumEl.textContent = `仕切り（⇔）を左右に動かして分けます。合計${o.total}はいつも同じ。1隊は最低${min}（5%）。${o.orig ? '▼は直す前の仕切り。' : ''}`;
     submitBtn.disabled = (o.extras || []).some((x) => !extra[x.key]);
   }
   update();
@@ -563,8 +625,8 @@ function rulesBox() {
     h('summary', null, 'かんたんなルール'),
     h('ul', null,
       h('li', null, '全員が兵1000で始めます。手番の人が攻める相手を1人選び、2人で戦います。'),
-      h('li', null, '兵を騎兵・弓兵・槍兵の3隊に分けます。分け方はお互いに公開され、その後1回だけ2割まで直せます（直した後は相手に見えません）。'),
-      h('li', null, '3回戦。毎回まだ出していない隊を1つ同時に出します。騎→弓→槍→騎の相性で、負けた隊は半分。そのあと兵が多い方の勝ち。'),
+      h('li', null, '兵を騎兵・弓兵・槍兵の3隊に分けます（1隊は最低5%）。陣形はお互いに公開され、その後1回だけ2割まで直せます（直した後は相手に見えません）。'),
+      h('li', null, '3回戦（第一陣〜第三陣）。毎回まだ出していない隊を1つ同時に出します。相性はじゃんけんと同じ：騎兵✊グー・弓兵✌️チョキ・槍兵✋パー。相性で負けた隊は半分、そのあと兵が多い方の勝ち。'),
       h('li', null, '先に2回勝った方が戦いの勝ち。勝つと相手の兵の一部を奪えます。'),
       h('li', null, '兵が相手より1割以上少ない人は札を1枚もらえます。全体の最下位なら「豪傑」。'),
       h('li', null, '全員が決められた回数ずつ攻めたら終わり。兵が一番多い人の勝ち。')),
@@ -739,7 +801,7 @@ function scoreboard(v) {
   const sorted = v.players.slice().sort((x, y) => x.rank - y.rank);
   return h('div', { class: 'panel' },
     h('div', { class: 'row small muted' }, h('span', { class: 'grow' }, `手番 ${v.turn.no}/${v.turn.total}`), `奪う割合 ${v.turn.rate}%`),
-    h('div', { class: 'score', 'data-test': 'score' }, sorted.map((p) => h('div', {
+    h('div', { class: 'score' + (b ? ' compact' : ''), 'data-test': 'score' }, sorted.map((p) => h('div', {
       class: 'p' + (p.pid === v.turn.attacker && v.phase !== 'gameEnd' ? ' turn' : '') + (b && (b.a === p.pid || b.d === p.pid) ? ' fight' : '') + (p.connected ? '' : ' off'),
     },
     h('span', { class: 'rk' }, `${p.rank}位`),
@@ -755,27 +817,26 @@ function statusText(v) {
   const role = b ? b.role : 'spec';
   const nA = b ? nameOf(v, b.a) : '';
   const nD = b ? nameOf(v, b.d) : '';
+  const jin = b ? `第${KANSUJI[Math.min(2, b.rounds.length)]}陣` : '';
   switch (v.phase) {
     case 'lobby': return 'ロビー：参加者を待っています';
     case 'choose': return att === PID ? 'あなたの手番：攻める相手を選んでください' : `${nameOf(v, att)}が攻める相手を選んでいます`;
     case 'alloc':
-      if (role === 'spec') return `${nA}と${nD}が分け方を決めています`;
-      return b.mine.alloc ? '相手の分け方を待っています' : '兵を3隊に分けてください';
+      if (role === 'spec') return `${nA}と${nD}が陣形を決めています`;
+      return b.mine.alloc ? '相手の陣形を待っています' : '兵を3隊に分けてください';
     case 'adjust':
-      if (role === 'spec') return '分け方が公開されました。どちらが勝つか予想しよう';
+      if (role === 'spec') return '陣形が公開されました。どちらが勝つか予想しよう';
       if (b.card && b.card.id === 'gunshi' && b.card.holder === role) return '軍師：相手が直すのを待っています';
-      return b.mine.adjusted ? '相手の直しを待っています' : '分け方が公開されました。直すなら2割まで';
+      return b.mine.adjusted ? '相手の直しを待っています' : '陣形が公開されました。直すなら2割まで';
     case 'gunshi':
-      if (b.card.holder === role) return '軍師：相手の最終的な分け方を見て直せます';
+      if (b.card.holder === role) return '軍師：相手の最終的な陣形を見て直せます';
       return '軍師の後出しを待っています';
-    case 'round': {
-      const no = b.rounds.length + 1;
-      if (role === 'spec') return `第${no}回戦：2人が隊を選んでいます`;
-      return b.mine.pick ? `第${no}回戦：相手を待っています` : `第${no}回戦：出す隊を選んでください`;
-    }
-    case 'roundResult': return `第${b.rounds.length}回戦の結果`;
+    case 'round':
+      if (role === 'spec') return `${jin}：2人が隊を選んでいます`;
+      return b.mine.pick ? `${jin}：相手を待っています` : `${jin}：出す隊を選んでください`;
+    case 'roundResult': return `第${KANSUJI[b.rounds.length - 1]}陣の結果`;
     case 'battleEnd': return b.result ? `${nameOf(v, b[b.result.winner])}の勝ち！ 兵${b.result.amount}を奪いました` : '';
-    case 'gameEnd': return '試合終了';
+    case 'gameEnd': return '合戦終了';
     default: return '';
   }
 }
@@ -795,95 +856,266 @@ setInterval(updateTimer, 250);
 
 // 自分から見た左右：戦う人なら自分が左、観戦者なら攻める側が左
 const leftSide = (b) => (b.role === 'd' ? 'd' : 'a');
+const otherSide = (s) => (s === 'a' ? 'd' : 'a');
 
 function roundSlots(v) {
   const b = v.battle;
   const L0 = leftSide(b);
-  const R0 = L0 === 'a' ? 'd' : 'a';
-  const wins = { a: 0, d: 0 };
+  const R0 = otherSide(L0);
   // めくりの演出中は、最新の回の結果をまだ見せない
   const shown = v.phase === 'roundResult' ? b.rounds.slice(0, -1) : b.rounds;
+  const wins = { a: 0, d: 0 };
   for (const r of shown) if (r.win) wins[r.win]++;
   return h('div', null,
     h('div', { class: 'row small' }, h('b', { class: 'grow' }, `${nameOf(v, b[L0])} ${wins[L0]}勝`), h('b', null, `${wins[R0]}勝 ${nameOf(v, b[R0])}`)),
     h('div', { class: 'rounds', 'data-test': 'rounds' }, [0, 1, 2].map((i) => {
       const r = shown[i];
-      if (!r) return h('div', { class: 'slot muted' }, `第${i + 1}回戦`);
+      if (!r) return h('div', { class: 'slot muted' }, `第${KANSUJI[i]}陣`);
       const u = { a: r.ua, d: r.ud };
       const t = { a: r.aa, d: r.ad };
       const cls = r.win == null ? '' : r.win === L0 ? ' win-me' : ' win-op';
       return h('div', { class: 'slot' + cls },
-        h('div', null, `第${i + 1}回戦`),
-        h('div', { class: 'row', style: 'justify-content:center;gap:4px' }, unitBadge(u[L0]), h('span', { class: 'vs' }, 'vs'), unitBadge(u[R0])),
+        h('div', null, `第${KANSUJI[i]}陣`),
+        h('div', { class: 'row', style: 'justify-content:center;gap:8px' }, unitBadge(u[L0]), h('span', { class: 'vs' }, 'vs'), unitBadge(u[R0])),
         h('div', null, `${t[L0]} − ${t[R0]}`),
         h('div', { class: 'res' }, r.win == null ? '引き分け' : `${nameOf(v, b[r.win])}`),
         r.notes.length ? h('div', { class: 'muted' }, r.notes.join('・')) : null);
     })));
 }
 
+// 戦いの見出し：誰と誰か・障害・札・相性・これまでの陣（小さくまとめる）
 function battleHeader(v) {
   const b = v.battle;
   const L0 = leftSide(b);
-  const R0 = L0 === 'a' ? 'd' : 'a';
-  const tot = (s) => (b.totals[s] !== b.base[s] ? `${b.totals[s]}（援軍+${b.totals[s] - b.base[s]}）` : String(b.totals[s]));
+  const R0 = otherSide(L0);
+  const tot = (s) => (b.totals[s] !== b.base[s] ? `兵${b.totals[s]}（援軍+${b.totals[s] - b.base[s]}）` : `兵${b.totals[s]}`);
+  const side = (s, right) => h('div', { class: 'sd' + (right ? ' r' : '') },
+    h('b', null, nameOf(v, b[s])), h('span', { class: 't' }, `${s === 'a' ? '攻め' : '守り'}${s === b.role ? '（あなた）' : ''}・${tot(s)}`));
+  const tenyomiWait = b.card && b.card.id === 'tenyomi' && v.phase === 'alloc';
   return h('div', { class: 'panel' },
-    h('div', { class: 'duel' },
-      h('div', null, h('div', { class: 'small muted' }, L0 === 'a' ? '攻める' : '守る'), h('b', null, nameOf(v, b[L0])), h('div', { class: 'small' }, '兵 ' + tot(L0))),
-      h('div', { class: 'vs' }, '⚔'),
-      h('div', { style: 'text-align:right' }, h('div', { class: 'small muted' }, R0 === 'a' ? '攻める' : '守る'), h('b', null, nameOf(v, b[R0])), h('div', { class: 'small' }, '兵 ' + tot(R0)))),
-    b.hazard ? h('div', { class: 'hazard', style: 'margin-top:8px', 'data-test': 'hazard' }, unitBadge(b.hazard, { haz: true }),
-      h('div', null, h('b', null, `障害：${UNIT_NAME[b.hazard]}`), h('div', { class: 'small' },
-        b.hazardBy === 'tenyomi' ? '天読みで選ばれました。この兵種の隊はどれにも負けます' : 'この戦いでは、この兵種の隊はどれにも負けます'))) : null,
-    b.card && b.card.id === 'tenyomi' && v.phase === 'alloc' ? h('div', { class: 'small muted', style: 'margin-top:4px' }, '天読みの持ち主が障害を選びます（分け方の公開と同時に発表）') : null,
-    b.card ? h('div', { style: 'margin-top:8px', 'data-test': 'card' }, cardView(b.card, v)) : null,
-    h('div', { style: 'margin-top:8px' }, triangle(b.hazard)),
-    b.rounds.length || v.phase === 'round' ? h('div', { style: 'margin-top:8px' }, roundSlots(v)) : null);
+    h('div', { class: 'vsline' }, side(L0, false), h('div', { class: 'mid' }, '⚔'), side(R0, true)),
+    b.hazard || b.card || tenyomiWait ? h('div', { class: 'chips' },
+      b.hazard ? h('span', { class: 'pill haz', 'data-test': 'hazard' }, `⚠ 障害：${HAND[b.hazard]}${UNIT_NAME[b.hazard]}（どれにも負ける${b.hazardBy === 'tenyomi' ? '・天読み' : ''}）`) : null,
+      b.card ? h('span', { class: 'pill card', 'data-test': 'card' }, `札「${CARDS[b.card.id].name}」${nameOf(v, b[b.card.holder])}：${CARDS[b.card.id].short}`) : null,
+      tenyomiWait ? h('span', { class: 'pill' }, '天読みの障害は、陣形の公開と同時に発表') : null) : null,
+    h('div', { style: 'margin-top:8px' }, rpsLine(b.hazard)),
+    b.rounds.length ? h('div', { style: 'margin-top:8px' }, roundSlots(v)) : null);
 }
 
-function duelAnim(v) {
+// ---------- 陣形（両軍の分け方を1か所にまとめる） ----------
+function whoLine(v, s, note) {
   const b = v.battle;
-  const r = b.rounds[b.rounds.length - 1];
+  return h('div', { class: 'who' }, h('b', null, nameOf(v, b[s])), h('span', { class: 'muted' }, s === b.role ? 'あなた' : s === 'a' ? '攻め' : '守り'), note ? h('span', { class: 'muted small' }, note) : null);
+}
+function oppMeter(v) {
+  const b = v.battle;
+  const o = otherSide(b.role);
+  const fin = !!b.opp.final;
+  const alloc = fin ? b.opp.final : b.opp.revealed;
+  const hidden = alloc && UNITS.some((u) => alloc[u] == null);
+  return [
+    whoLine(v, o, fin ? '最終の陣形（軍師で見えています）' : hidden ? '伏兵：1隊だけ公開' : alloc ? '直す前の陣形（直した後は見えません）' : '陣形はまだ見えません'),
+    h('div', { class: 'meter-wrap' }, meterView({ alloc, total: b.totals[o], used: b.used[o], hazard: b.hazard, testId: 'opp-meter' })),
+  ];
+}
+function formationPanel(v, title, extraKids = []) {
+  const b = v.battle;
+  const rows = [];
+  if (b.role === 'spec') {
+    for (const s of ['a', 'd']) {
+      const fin = b.full.alloc[s];
+      const orig = b.full.orig[s];
+      const changed = orig && fin && UNITS.some((u) => orig[u] !== fin[u]);
+      const notes = [];
+      if (changed) notes.push('▼は直す前');
+      if (b.full.show[s]) notes.push(`伏兵：${UNIT_NAME[b.full.show[s]]}だけ公開`);
+      if (b.card && b.card.id === 'tenyomi' && b.card.holder === s && b.full.tenyomi) notes.push(`天読み：${UNIT_NAME[b.full.tenyomi]}`);
+      rows.push(whoLine(v, s, fin ? notes.join('・') : '決めています…'));
+      rows.push(h('div', { class: 'meter-wrap' }, meterView({ alloc: fin, total: b.totals[s], used: b.used[s], ghost: changed ? orig : null, hazard: b.hazard, testId: 'spec-' + s })));
+    }
+    rows.push(h('div', { class: 'small muted' }, '観戦者には全部見えるので、通話で教えないのがマナーです。'));
+  } else {
+    rows.push(...oppMeter(v));
+    const mine = b.mine.alloc;
+    const changed = b.mine.orig && mine && UNITS.some((u) => b.mine.orig[u] !== mine[u]);
+    rows.push(whoLine(v, b.role, changed ? '▼は直す前' : ''));
+    rows.push(h('div', { class: 'meter-wrap' }, meterView({ alloc: mine, total: b.totals[b.role], used: b.used[b.role], ghost: changed ? b.mine.orig : null, hazard: b.hazard, testId: 'my-meter' })));
+  }
+  return h('div', { class: 'panel', 'data-test': b.role === 'spec' ? 'spec' : 'formation' }, h('h2', null, title), rows, extraKids);
+}
+
+function predictBox(v) {
+  const b = v.battle;
+  const canPredict = v.phase === 'adjust' || v.phase === 'gunshi';
+  if (!canPredict && !b.myPred) return null;
+  return h('div', { style: 'margin-top:8px' },
+    h('b', null, 'どちらが勝つ？'),
+    h('div', { class: 'split', style: 'margin-top:4px' }, ['a', 'd'].map((s) => h('button', {
+      class: 'big' + (b.myPred === s ? ' primary' : ''), 'data-test': 'predict-' + s, disabled: !canPredict,
+      on: { click: () => { sfx('click'); session.act({ k: 'predict', pick: s }); } },
+    }, nameOf(v, b[s])))),
+    h('div', { class: 'small muted' }, canPredict ? '第一陣が始まるまで変えられます' : '予想を締め切りました', `（予想した人 ${b.predCount}人・あなたの的中 ${v.hits}回）`));
+}
+
+// ---------- 比べ合いの画面（隊を出した後はこれだけを見せる） ----------
+function relInfo(v, r) {
+  const b = v.battle;
+  const u = { a: r.ua, d: r.ud };
+  const haz = r.notes.includes('障害');
+  let main;
+  let loser = null;
+  if (r.rel === 'tie') {
+    main = haz ? `両方とも障害の${UNIT_NAME[r.ua]}：あいこ` : `${HAND[r.ua]} あいこ（どちらも減らない）`;
+  } else {
+    const w = r.rel;
+    loser = otherSide(w);
+    if (r.notes.includes('背水')) main = `あいこ → 背水で ${nameOf(v, b[w])} の相性勝ち`;
+    else if (haz && u[loser] === b.hazard) main = `障害：${HAND[u[loser]]}${UNIT_NAME[u[loser]]}の負け`;
+    else main = `${HAND[u[w]]}${UNIT_NAME[u[w]]} は ${HAND[u[loser]]}${UNIT_NAME[u[loser]]} に強い！`;
+  }
+  const subs = [];
+  if (r.notes.includes('鉄壁')) subs.push('鉄壁：1回だけ減らない');
+  if (r.notes.includes('豪傑')) subs.push(r.rel === 'tie' ? '豪傑：あいこでも相手が2/3に' : '豪傑：相手が1/3に');
+  if (r.notes.includes('奇襲')) subs.push('奇襲：相手が1/3に');
+  return { main, sub: subs.join('・'), loser };
+}
+const fracLabel = (before, after) => {
+  if (after === before) return null;
+  const q = after / Math.max(1, before);
+  return q < 0.4 ? '×⅓' : q < 0.6 ? '×½' : '×⅔';
+};
+
+function countTo(el, from, to, ms) {
+  const t0 = performance.now();
+  const stepFn = (t) => {
+    const k = Math.min(1, (t - t0) / ms);
+    el.textContent = String(Math.round(from + (to - from) * (1 - Math.pow(1 - k, 2))));
+    if (k < 1) requestAnimationFrame(stepFn);
+  };
+  requestAnimationFrame(stepFn);
+}
+
+function stage(v) {
+  const b = v.battle;
   const L0 = leftSide(b);
-  const R0 = L0 === 'a' ? 'd' : 'a';
-  const key = `${v.code}:${v.turn.no}:${b.rounds.length}`;
-  const first = !animDone.has(key);
+  const R0 = otherSide(L0);
+  const result = v.phase === 'roundResult';
+  const idx = result ? b.rounds.length - 1 : b.rounds.length;
+  const shown = result ? b.rounds.slice(0, -1) : b.rounds;
+  const wins = { a: 0, d: 0 };
+  for (const r of shown) if (r.win) wins[r.win]++;
+  const pips = (s) => '●'.repeat(wins[s]) + '○'.repeat(Math.max(0, 2 - wins[s]));
+  const ttl = h('div', { class: 'ttl' }, `第${KANSUJI[idx]}陣`);
+  const pipEl = { [L0]: h('span', { class: 'pips' }, pips(L0)), [R0]: h('span', { class: 'pips' }, pips(R0)) };
+  const tallyEl = h('div', { class: 'tally' },
+    h('span', null, nameOf(v, b[L0]), ' ', pipEl[L0]),
+    h('span', null, pipEl[R0], ' ', nameOf(v, b[R0])));
+  const notes = h('div', { class: 'note' },
+    b.hazard ? `障害：${HAND[b.hazard]}${UNIT_NAME[b.hazard]}　` : '',
+    b.card ? `札：${CARDS[b.card.id].name}（${nameOf(v, b[b.card.holder])}）` : '',
+    '　先に2勝で戦いの勝ち');
+  const root = h('div', { class: 'stage', 'data-test': 'stage' });
+
+  if (!result) {
+    // 待っている間：自分の出した隊だけ表に
+    const slot = (s) => {
+      const mineUp = b.role === s && b.mine.pick;
+      if (mineUp) {
+        const u = b.mine.pick;
+        return h('div', { class: 'slot nf' }, h('div', { class: 'in' }, h('div', { class: 'face front' },
+          h('div', { class: 'pn' }, nameOf(v, b[s])), unitBadge(u, { xl: true, haz: b.hazard === u }),
+          h('div', { class: 'big' }, String(b.mine.alloc[u])), h('div', { class: 'small' }, `${UNIT_NAME[u]}を出した`))));
+      }
+      const done = b.submitted[s];
+      return h('div', { class: 'slot' }, h('div', { class: 'in' }, h('div', { class: 'face back' },
+        h('div', null, nameOf(v, b[s])), h('div', { class: 'q' }, '？'),
+        done ? h('div', null, '出陣の用意よし') : h('div', null, '思案中', h('div', { class: 'wait' }, h('i'), h('i'), h('i'))))));
+    };
+    add(root, [ttl, tallyEl, h('div', { class: 'cards' }, slot(L0), h('div', { class: 'x' }, '⚔'), slot(R0)), notes]);
+    return root;
+  }
+
+  const r = b.rounds[idx];
+  const key = `${v.code}:${v.turn.no}:${idx}`;
+  const animate = !animDone.has(key);
   animDone.add(key);
-  const max = Math.max(1, r.ta, r.td);
   const before = { a: r.ta, d: r.td };
   const after = { a: r.aa, d: r.ad };
   const unit = { a: r.ua, d: r.ud };
-  const bars = {};
-  const face = (s) => {
-    bars[s] = h('i', { class: unit[s], style: `width:${(100 * (first ? before[s] : after[s])) / max}%` });
-    return h('div', { class: 'flip' + (first ? '' : ' open') },
-      h('div', { class: 'in' },
-        h('div', { class: 'face back' }),
-        h('div', { class: 'face front' },
-          unitBadge(unit[s], { lg: true, haz: b.hazard === unit[s] }),
-          h('div', { class: 'small' }, nameOf(v, b[s])),
-          h('div', { class: 'num' }, before[s] === after[s] ? String(after[s]) : `${before[s]} → ${after[s]}`),
-          h('div', { class: 'bar' }, bars[s]))));
+  const max = Math.max(1, r.ta, r.td);
+  const info = relInfo(v, r);
+  const els = {};
+  const mkSlot = (s) => {
+    const num = h('span', null, String(animate ? before[s] : after[s]));
+    const bar = h('i', { class: unit[s], style: `width:${(100 * (animate ? before[s] : after[s])) / max}%` });
+    const tag = h('div', { class: 'tag2' }, animate ? '' : fracLabel(before[s], after[s]) ? `${before[s]} → ${after[s]}` : '');
+    const front = h('div', { class: 'face front' },
+      h('div', { class: 'pn' }, nameOf(v, b[s])), unitBadge(unit[s], { xl: true, haz: b.hazard === unit[s] }),
+      h('div', { class: 'big' }, num), h('div', { class: 'bar' }, bar), tag);
+    const slot = h('div', { class: 'slot' + (animate ? '' : ' open'), style: 'position:relative' },
+      h('div', { class: 'in' }, h('div', { class: 'face back' }, h('div', null, nameOf(v, b[s])), h('div', { class: 'q' }, '？')), front));
+    els[s] = { num, bar, tag, front, slot };
+    return slot;
   };
-  const fl = face(L0);
-  const fr = face(R0);
-  const res = h('div', { class: 'center', style: 'margin-top:8px;font-weight:bold' + (first ? ';visibility:hidden' : '') },
-    r.win == null ? 'この回は引き分け' : `${nameOf(v, b[r.win])}がこの回の勝ち`,
-    r.notes.length ? h('div', { class: 'small muted' }, r.notes.join('・')) : null);
-  if (first) {
-    sfx('reveal');
-    setTimeout(() => { fl.classList.add('open'); fr.classList.add('open'); }, 60);
-    setTimeout(() => {
-      bars.a.style.width = `${(100 * after.a) / max}%`;
-      bars.d.style.width = `${(100 * after.d) / max}%`;
-      if (before.a !== after.a || before.d !== after.d) sfx('shrink');
-    }, 800);
-    setTimeout(() => {
-      res.style.visibility = 'visible';
-      if (b.role !== 'spec' && r.win) sfx(r.win === b.role ? 'win' : 'lose');
-    }, 1500);
+  const cards = h('div', { class: 'cards' }, mkSlot(L0), h('div', { class: 'x' }, '⚔'), mkSlot(R0));
+  const rel = h('div', { class: 'rel', 'data-test': 'rel' });
+  const showRel = () => {
+    clear(rel);
+    add(rel, [info.main, info.sub ? h('span', { class: 'sm' }, info.sub) : null]);
+    if (info.loser) els[info.loser].front.classList.add('lost');
+  };
+  const verdict = () => {
+    if (r.win) {
+      wins[r.win]++;
+      pipEl[r.win].textContent = pips(r.win);
+      els[r.win].front.classList.add('won');
+      els[r.win].slot.appendChild(h('div', { class: 'seal' }, '勝'));
+    }
+    add(rel, h('span', { class: 'sm', style: 'color:#e8c66a;font-size:15px;font-weight:bold' },
+      r.win ? `${nameOf(v, b[r.win])}がこの陣を制した（${after[r.win]} 対 ${after[otherSide(r.win)]}）` : `この陣は引き分け（${after.a} 対 ${after.d}）`));
+  };
+  add(root, [ttl, tallyEl, cards, rel, notes]);
+  if (!animate) {
+    showRel();
+    verdict();
+    return root;
   }
-  return h('div', { class: 'panel', 'data-test': 'duel' },
-    h('div', { class: 'duel' }, fl, h('div', { class: 'vs' }, 'VS'), fr), res);
+  ttl.classList.add('in');
+  sfx('drum');
+  const shrink = ['a', 'd'].filter((s) => after[s] !== before[s]);
+  setTimeout(() => {
+    els.a.slot.classList.add('open');
+    els.d.slot.classList.add('open');
+    cards.classList.add('shake');
+    sfx('clash');
+  }, 700);
+  setTimeout(() => { rel.classList.add('in'); showRel(); sfx('drum'); }, 1700);
+  setTimeout(() => {
+    for (const s of shrink) {
+      const lab = fracLabel(before[s], after[s]);
+      els[s].slot.appendChild(h('div', { class: 'float' }, lab));
+      countTo(els[s].num, before[s], after[s], 1600);
+      els[s].bar.style.width = `${(100 * after[s]) / max}%`;
+      els[s].tag.textContent = `${before[s]} → ${after[s]}`;
+    }
+    if (shrink.length) sfx('shrink');
+  }, 2600);
+  setTimeout(() => {
+    verdict();
+    if (b.role !== 'spec' && r.win) sfx(r.win === b.role ? 'win' : 'lose');
+    else sfx('drum');
+  }, shrink.length ? 4500 : 3000);
+  return root;
+}
+
+// ---------- 全画面のお知らせ ----------
+function overlay(big, sub, sub2, ms = 2000) {
+  const ov = h('div', { class: 'overlay', 'data-test': 'overlay' },
+    h('div', { class: 'band t' }), h('div', { class: 'kanji' }, big),
+    sub ? h('div', { class: 'sub' }, sub) : null, sub2 ? h('div', { class: 'sub2' }, sub2) : null, h('div', { class: 'band b' }));
+  document.body.appendChild(ov);
+  setTimeout(() => ov.classList.add('out'), ms - 450);
+  setTimeout(() => ov.remove(), ms);
 }
 
 function choosePanel(v) {
@@ -923,68 +1155,48 @@ function resultPanel(v) {
   ];
 }
 
-function spectatorPanel(v) {
+function battleEndPanel(v) {
   const b = v.battle;
-  if (b.role !== 'spec' || !b.full) return null;
-  const L0 = 'a';
-  const R0 = 'd';
-  const one = (s) => {
-    const fin = b.full.alloc[s];
-    const orig = b.full.orig[s];
-    const changed = orig && fin && UNITS.some((u) => orig[u] !== fin[u]);
-    return h('div', null,
-      h('b', { class: 'small' }, nameOf(v, b[s])),
-      fin ? allocView(fin, b.totals[s], b.used[s]) : h('div', { class: 'muted small' }, '決めています…'),
-      changed ? h('div', { class: 'small muted' }, `直す前：騎${orig.K} 弓${orig.Y} 槍${orig.S}`) : null,
-      b.full.show[s] ? h('div', { class: 'small muted' }, `伏兵：${UNIT_NAME[b.full.show[s]]}だけ公開`) : null,
-      b.card && b.card.id === 'tenyomi' && b.card.holder === s && b.full.tenyomi ? h('div', { class: 'small muted' }, `天読み：${UNIT_NAME[b.full.tenyomi]}`) : null);
-  };
-  const canPredict = v.phase === 'adjust' || v.phase === 'gunshi';
-  return [
-    h('div', { class: 'panel', 'data-test': 'spec' },
-      h('h2', null, '観戦（分け方は全部見えます）'),
-      h('div', { class: 'split' }, one(L0), one(R0)),
-      h('div', { class: 'small muted', style: 'margin-top:4px' }, '観戦者には全部見えるので、通話で教えないのがマナーです。')),
-    canPredict || b.myPred ? h('div', { class: 'panel' },
-      h('h2', null, 'どちらが勝つ？'),
-      h('div', { class: 'split' }, ['a', 'd'].map((s) => h('button', {
-        class: 'big' + (b.myPred === s ? ' primary' : ''), 'data-test': 'predict-' + s, disabled: !canPredict,
-        on: { click: () => { sfx('click'); session.act({ k: 'predict', pick: s }); } },
-      }, `${nameOf(v, b[s])}`))),
-      h('div', { class: 'small muted' }, canPredict ? '3回戦が始まるまで変えられます' : '予想を締め切りました', `（予想した人 ${b.predCount}人・あなたの的中 ${v.hits}回）`)) : null,
-  ];
+  if (!b.result) return null;
+  const winSide = b.result.winner;
+  const mine = b.role !== 'spec' ? (winSide === b.role ? 'win' : 'lose') : null;
+  const predHit = b.result.correct.includes(PID);
+  return h('div', { class: 'panel center', 'data-test': 'battle-result' },
+    h('div', { class: mine || '', style: 'font-family:var(--mincho);font-size:20px' }, mine === 'win' ? 'あなたの勝ち！' : mine === 'lose' ? 'あなたの負け…' : `${nameOf(v, b[winSide])}の勝ち`),
+    h('div', null, `${nameOf(v, b[winSide])}が${nameOf(v, b[otherSide(winSide)])}から兵${b.result.amount}を奪いました`),
+    b.myPred ? h('div', { class: 'small' }, predHit ? '予想的中！' : '予想ははずれ') : null);
 }
 
-function fighterExtra(v) {
-  const b = v.battle;
-  if (b.role === 'spec') return null;
-  const o = b.role === 'a' ? 'd' : 'a';
-  const out = [];
-  if (b.opp.final) {
-    out.push(h('div', { class: 'panel', 'data-test': 'opp-final' }, h('h2', null, `軍師：${nameOf(v, b[o])}の最終的な分け方`), allocView(b.opp.final, b.totals[o], b.used[o])));
-  } else if (b.opp.revealed) {
-    out.push(h('div', { class: 'panel', 'data-test': 'opp-revealed' },
-      h('h2', null, `${nameOf(v, b[o])}の分け方（直す前）`),
-      allocView(b.opp.revealed, b.totals[o], b.used[o]),
-      UNITS.some((u) => b.opp.revealed[u] == null) ? h('div', { class: 'small muted' }, '伏兵：1隊だけ公開されています') : null,
-      h('div', { class: 'small muted' }, '相手が直していても、直した後は見えません。')));
-  }
-  if (b.mine.alloc && ['round', 'roundResult', 'battleEnd', 'adjust', 'gunshi'].includes(v.phase) && !(v.phase === 'adjust' && !b.mine.adjusted)) {
-    out.push(h('div', { class: 'panel' }, h('h2', null, 'あなたの分け方'), allocView(b.mine.alloc, b.totals[b.role], b.used[b.role])));
-  }
-  return out;
+function logPanel(v) {
+  if (!v.log.length) return null;
+  return h('div', { class: 'panel' }, h('h2', null, 'これまでの戦い'),
+    h('div', { class: 'log' }, v.log.map((e) => h('div', null,
+      `${nameOf(v, e.a)} → ${nameOf(v, e.d)}：${nameOf(v, e.winner)}の勝ち（${e.amount}）`))));
 }
 
+// 入力欄・陣形・比べ合いの画面。key が変わったときだけ作り直す（操作中に消えないように）。
 function editorFor(v) {
   const b = v.battle;
-  if (!b || b.role === 'spec') return { key: 'none', node: null };
+  if (!b) return { key: 'none', node: null };
+  const base = `${v.code}:${v.turn.no}:${v.phase}`;
+  if (v.phase === 'round' && (b.role === 'spec' || b.mine.pick)) {
+    return { key: `${base}:${b.rounds.length}:stage:${b.mine ? b.mine.pick : ''}:${b.submitted.a}:${b.submitted.d}`, node: stage(v), focus: true };
+  }
+  if (v.phase === 'roundResult') return { key: `${base}:${b.rounds.length}`, node: stage(v), focus: true };
+  if (v.phase === 'battleEnd') return { key: 'none', node: null };
+
+  if (b.role === 'spec') {
+    const title = v.phase === 'alloc' ? '両軍の陣形（観戦者には全部見えます）' : '両軍の陣形（観戦者には全部見えます）';
+    const key = `${base}:spec:${JSON.stringify(b.full)}:${b.myPred}:${b.predCount}:${v.hits}`;
+    return { key, node: formationPanel(v, title, [predictBox(v)]) };
+  }
+
   const side = b.role;
   const total = b.totals[side];
   const lim = b.adjLimit[side];
   const isGunshi = b.card && b.card.id === 'gunshi' && b.card.holder === side;
-  const base = `${v.code}:${v.turn.no}:${v.phase}`;
   if (v.phase === 'alloc') {
-    if (b.mine.alloc) return { key: base + ':done', node: h('div', { class: 'panel muted center' }, '分け方を送りました。相手を待っています') };
+    if (b.mine.alloc) return { key: base + ':done', node: formationPanel(v, '陣形を送りました。相手を待っています') };
     const extras = [];
     if (b.card && b.card.holder === side && b.card.id === 'fukuhei') extras.push({ key: 'show', label: '伏兵：公開する1隊' });
     if (b.card && b.card.holder === side && b.card.id === 'tenyomi') extras.push({ key: 'hazard', label: '天読み：障害にする兵種' });
@@ -996,61 +1208,60 @@ function editorFor(v) {
       }),
     };
   }
-  if (v.phase === 'adjust') {
-    if (isGunshi) return { key: base + ':g', node: h('div', { class: 'panel muted center' }, '軍師：相手が直した後に、あなたが直せます') };
-    if (b.mine.adjusted) return { key: base + ':done', node: h('div', { class: 'panel muted center' }, '直しを送りました。相手を待っています') };
+  if (v.phase === 'adjust' || v.phase === 'gunshi') {
+    const canEdit = v.phase === 'adjust' ? !isGunshi && !b.mine.adjusted : isGunshi;
+    if (!canEdit) {
+      const t = isGunshi && v.phase === 'adjust' ? '軍師：相手が直した後に、あなたが直せます' : v.phase === 'gunshi' ? '軍師の後出しを待っています' : '直しを送りました。相手を待っています';
+      return { key: `${base}:wait:${JSON.stringify(b.mine.alloc)}`, node: formationPanel(v, t) };
+    }
     return {
-      key: base,
+      key: `${base}:edit`,
       node: makeEditor({
-        title: '分け方を直す（1回だけ・2割まで）', total, start: b.mine.orig, orig: b.mine.orig, limit: lim, skip: true, submitLabel: 'この分け方で決定',
-        onSubmit: (alloc) => session.act({ k: 'adjust', alloc }),
-      }),
-    };
-  }
-  if (v.phase === 'gunshi') {
-    if (!isGunshi) return { key: base + ':w', node: null };
-    return {
-      key: base,
-      node: makeEditor({
-        title: '軍師の後出し（2割まで）', total, start: b.mine.orig, orig: b.mine.orig, limit: lim, skip: true, submitLabel: 'この分け方で決定',
+        title: v.phase === 'gunshi' ? '軍師の後出し（2割まで）' : '陣形が公開！ 1回だけ2割まで直せる',
+        before: [oppMeter(v), whoLine(v, side, '直す（直した後は相手に見えません）')],
+        total, start: b.mine.orig, orig: b.mine.orig, limit: lim, skip: true, submitLabel: 'この陣形で決定',
         onSubmit: (alloc) => session.act({ k: 'adjust', alloc }),
       }),
     };
   }
   if (v.phase === 'round') {
-    const key = `${base}:${b.rounds.length}:${b.mine.pick || ''}`;
-    if (b.mine.pick) return { key, node: h('div', { class: 'panel center' }, unitBadge(b.mine.pick, { lg: true }), h('div', null, `${UNIT_NAME[b.mine.pick]}を出しました。相手を待っています`)) };
+    const n = b.rounds.length;
     return {
-      key,
+      key: `${base}:${n}:pick`,
       node: h('div', { class: 'panel', 'data-test': 'picker' },
-        h('h2', null, `第${b.rounds.length + 1}回戦：出す隊`),
-        h('div', { class: 'picks' }, UNITS.map((u) => {
-          const used = b.used[side].includes(u);
-          return h('button', { disabled: used, 'data-test': 'pick-' + u, on: { click: () => { sfx('submit'); session.act({ k: 'pick', unit: u }); } } },
-            unitBadge(u, { lg: true, haz: b.hazard === u }), h('b', null, UNIT_NAME[u]), h('span', null, used ? '出した' : String(b.mine.alloc[u])));
-        }))),
+        h('h2', null, `第${KANSUJI[n]}陣：出す隊を選ぶ`),
+        oppMeter(v),
+        whoLine(v, side, '自分の陣形から1隊をタップ'),
+        h('div', { class: 'meter-wrap' }, meterView({
+          alloc: b.mine.alloc, total, used: b.used[side], hazard: b.hazard,
+          onPick: (u) => { sfx('submit'); session.act({ k: 'pick', unit: u }); },
+        })),
+        h('div', { class: 'legend' }, UNITS.map((u) => h('span', null, `${UNIT_CHAR[u]}${HAND[u]}${HAND_NAME[u]}`)))),
     };
   }
   return { key: 'none', node: null };
 }
 
-function battleEndPanel(v) {
+// 段階が変わったときの全画面のお知らせと効果音
+function announce(v, prevKey) {
+  if (!prevKey) return; // 開き直した直後は出さない
   const b = v.battle;
-  if (!b.result) return null;
-  const winSide = b.result.winner;
-  const mine = b.role !== 'spec' ? (winSide === b.role ? 'win' : 'lose') : null;
-  const predHit = b.result.correct.includes(PID);
-  return h('div', { class: 'panel center', 'data-test': 'battle-result' },
-    h('div', { class: mine || '' }, mine === 'win' ? 'あなたの勝ち！' : mine === 'lose' ? 'あなたの負け…' : `${nameOf(v, b[winSide])}の勝ち`),
-    h('div', null, `${nameOf(v, b[winSide])}が${nameOf(v, b[winSide === 'a' ? 'd' : 'a'])}から兵${b.result.amount}を奪いました`),
-    b.myPred ? h('div', { class: 'small' }, predHit ? '予想的中！' : '予想ははずれ') : null);
-}
-
-function logPanel(v) {
-  if (!v.log.length) return null;
-  return h('div', { class: 'panel' }, h('h2', null, 'これまでの戦い'),
-    h('div', { class: 'log' }, v.log.map((e) => h('div', null,
-      `${nameOf(v, e.a)} → ${nameOf(v, e.d)}：${nameOf(v, e.winner)}の勝ち（${e.amount}）`))));
+  if (v.phase === 'alloc' && b) {
+    const extra = [b.hazard ? `障害：${HAND[b.hazard]}${UNIT_NAME[b.hazard]}` : '', b.card ? `札「${CARDS[b.card.id].name}」は${nameOf(v, b[b.card.holder])}へ` : ''].filter(Boolean).join('　');
+    overlay('出陣', `${nameOf(v, b.a)} ⚔ ${nameOf(v, b.d)}`, extra || null, 2100);
+    sfx('horn');
+  } else if (v.phase === 'battleEnd' && b && b.result) {
+    const w = b.result.winner;
+    const lost = b.role !== 'spec' && b.role !== w;
+    overlay(lost ? '退却' : '勝鬨', `${nameOf(v, b[w])}の勝ち`, `兵 ${b.result.amount} を奪った`, 2400);
+    sfx(lost ? 'lose' : 'kachidoki');
+  } else if (v.phase === 'gameEnd' && v.final) {
+    const top = v.final.players.filter((p) => p.rank === 1).map((p) => p.name).join('・');
+    overlay('合戦終了', `天下は ${top} の手に`, null, 2600);
+    sfx('kachidoki');
+  } else if (v.phase === 'choose' && v.turn.attacker === PID) {
+    sfx('turn');
+  }
 }
 
 function renderRoom() {
@@ -1069,21 +1280,20 @@ function renderRoom() {
       '数十秒たってもつながらない場合：ホストがページを開いているか、部屋コードが合っているか確認してください。学校や会社のWi-Fiではつながらないことがあります（モバイル回線を試してください）。'));
     return;
   }
-  // 段階が変わったときの効果音
-  const pk = `${v.phase}:${v.turn ? v.turn.no : 0}:${v.battle ? v.battle.rounds.length : 0}`;
+  const pk = `${v.phase}:${v.turn ? v.turn.no : 0}:${v.battle ? v.battle.rounds.length : 0}:${v.final ? v.final.gameNo : ''}`;
   if (pk !== prevPhaseKey) {
-    if (v.phase === 'choose' && v.turn.attacker === PID) sfx('turn');
-    if (v.battle && ['alloc', 'adjust'].includes(v.phase) && v.battle.role !== 'spec') sfx('turn');
+    announce(v, prevPhaseKey);
     prevPhaseKey = pk;
   }
+  const ed = editorFor(v);
   clear(roomEls.status);
   add(roomEls.status, [h('span', { class: 'msg', 'data-test': 'status' }, statusText(v)), timerEl]);
   updateTimer();
   clear(roomEls.score);
-  add(roomEls.score, scoreboard(v));
   clear(roomEls.info);
   clear(roomEls.extra);
   clear(roomEls.foot);
+  if (!ed.focus) add(roomEls.score, scoreboard(v));
   if (v.phase === 'lobby') {
     add(roomEls.info, lobbyPanel(v));
   } else if (v.phase === 'gameEnd') {
@@ -1091,15 +1301,12 @@ function renderRoom() {
     add(roomEls.foot, [logPanel(v), recordsPanel()]);
   } else if (v.phase === 'choose') {
     add(roomEls.info, choosePanel(v));
-    add(roomEls.foot, [h('div', { class: 'panel' }, triangle(null)), logPanel(v)]);
-  } else if (v.battle) {
-    if (v.phase === 'roundResult') add(roomEls.info, duelAnim(v));
+    add(roomEls.foot, [h('div', { class: 'panel' }, rpsLine(null)), logPanel(v)]);
+  } else if (v.battle && !ed.focus) {
     if (v.phase === 'battleEnd') add(roomEls.info, battleEndPanel(v));
     add(roomEls.info, battleHeader(v));
-    add(roomEls.extra, [fighterExtra(v), spectatorPanel(v)]);
     add(roomEls.foot, logPanel(v));
   }
-  const ed = editorFor(v);
   if (ed.key !== editorKey) {
     editorKey = ed.key;
     clear(roomEls.editor);

@@ -11,6 +11,11 @@ export const START_TROOPS = 1000;
 export const HAZARD_CHANCE = 0.3;
 export const ADJUST_RATE = 0.2;
 export const CARD_GAP = 0.9;
+// 1隊の最低の兵（合計の5%。0の隊は作れない）
+export const MIN_UNIT_RATE = 0.05;
+export function minUnit(total) {
+  return Math.max(1, Math.floor(total * MIN_UNIT_RATE));
+}
 
 export const CARDS = {
   gouketsu: { name: '豪傑', short: '相性で勝つと相手の隊が1/3。あいこでも相手が2/3に' },
@@ -35,10 +40,11 @@ export const TIMER_LABEL = { none: 'なし', slow: 'ゆっくり', normal: 'ふ�
 export const DISCONNECT_WAIT = 15000;
 
 // ---- 設定の初期値 ----
+// 試合全体で5〜8戦ほどになるように（2人3回・3〜4人2回・5〜6人1回）
 export function defaultAttacks(n) {
-  if (n <= 2) return 5;
-  if (n <= 4) return 3;
-  return 2;
+  if (n <= 2) return 3;
+  if (n <= 4) return 2;
+  return 1;
 }
 export function defaultRate(n) {
   return n <= 2 ? 10 : 20;
@@ -68,7 +74,7 @@ export function sumAlloc(a) {
   return a.K + a.Y + a.S;
 }
 export function validateAlloc(a, total) {
-  return isAlloc(a) && sumAlloc(a) === total;
+  return isAlloc(a) && sumAlloc(a) === total && UNITS.every((u) => a[u] >= minUnit(total));
 }
 export function adjustLimit(total) {
   return Math.floor(total * ADJUST_RATE);

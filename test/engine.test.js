@@ -42,12 +42,12 @@ test('手番でない人の入力・形が変な入力を捨てる', () => {
   assert.ok(act(s, a, { k: 'target', target: notA }, rng0, 0));
   // 戦っていない人の分け方は捨てる
   const third = pids(s).find((x) => x !== a && x !== notA);
-  assert.equal(act(s, third, { k: 'alloc', alloc: { K: 1000, Y: 0, S: 0 } }, rng0, 0), false);
+  assert.equal(act(s, third, { k: 'alloc', alloc: { K: 900, Y: 50, S: 50 } }, rng0, 0), false);
   // 合計が合わない分け方は捨てる
   assert.equal(act(s, a, { k: 'alloc', alloc: { K: 1000, Y: 1, S: 0 } }, rng0, 0), false);
-  assert.ok(act(s, a, { k: 'alloc', alloc: { K: 1000, Y: 0, S: 0 } }, rng0, 0));
+  assert.ok(act(s, a, { k: 'alloc', alloc: { K: 900, Y: 50, S: 50 } }, rng0, 0));
   // 2回目は捨てる
-  assert.equal(act(s, a, { k: 'alloc', alloc: { K: 0, Y: 1000, S: 0 } }, rng0, 0), false);
+  assert.equal(act(s, a, { k: 'alloc', alloc: { K: 50, Y: 900, S: 50 } }, rng0, 0), false);
 });
 
 test('戦いの流れ：直し2割超は捨てる・出した隊は出せない・2勝で終了・兵の移動', () => {
@@ -90,22 +90,23 @@ test('戦いの流れ：直し2割超は捨てる・出した隊は出せない�
 test('2回戦で決まったら3回戦はしない', () => {
   const s = mk(2);
   const { a, d } = battleWith(s, null);
-  act(s, a, { k: 'alloc', alloc: { K: 500, Y: 500, S: 0 } }, rng0, 0);
-  act(s, d, { k: 'alloc', alloc: { K: 0, Y: 0, S: 1000 } }, rng0, 0);
+  act(s, a, { k: 'alloc', alloc: { K: 400, Y: 300, S: 300 } }, rng0, 0);
+  act(s, d, { k: 'alloc', alloc: { K: 300, Y: 400, S: 300 } }, rng0, 0);
   act(s, a, { k: 'adjust', alloc: null }, rng0, 0);
   act(s, d, { k: 'adjust', alloc: null }, rng0, 0);
   act(s, a, { k: 'pick', unit: 'S' }, rng0, 0);
-  act(s, d, { k: 'pick', unit: 'K' }, rng0, 0); // 0 vs 0 → 槍が騎に勝つ。0 vs 0 → 引き分け
+  act(s, d, { k: 'pick', unit: 'S' }, rng0, 0); // 300 vs 300 あいこ → 引き分け
   tick(s, rng0, 99999);
-  act(s, a, { k: 'pick', unit: 'K' }, rng0, 99999);
-  act(s, d, { k: 'pick', unit: 'S' }, rng0, 99999); // 500 vs 1000 槍が騎に勝つ → aは250 → d勝ち
+  act(s, a, { k: 'pick', unit: 'Y' }, rng0, 99999);
+  act(s, d, { k: 'pick', unit: 'K' }, rng0, 99999); // 騎が弓に勝つ → aは150 → d勝ち
   tick(s, rng0, 199999);
   assert.equal(s.phase, 'round'); // 1敗1分 → 3回戦
-  act(s, a, { k: 'pick', unit: 'Y' }, rng0, 199999);
-  act(s, d, { k: 'pick', unit: 'Y' }, rng0, 199999);
+  act(s, a, { k: 'pick', unit: 'K' }, rng0, 199999);
+  act(s, d, { k: 'pick', unit: 'Y' }, rng0, 199999); // 騎400 vs 弓400→200 → a勝ち
   tick(s, rng0, 299999);
   assert.equal(s.phase, 'battleEnd');
   assert.equal(s.battle.rounds.length, 3);
+  assert.equal(s.battle.result.winner, 'a'); // 1勝1敗1分 → 合計 850 vs 800
 
   const s2 = mk(2);
   const r2 = battleWith(s2, null);
@@ -206,16 +207,17 @@ test('援軍：増えた兵で分け、戦いの後の増減には入らない',
   s.battle.card = { holder: 'a', id: 'engun' };
   s.battle.totals.a = 600 + 400;
   assert.equal(act(s, a, { k: 'alloc', alloc: { K: 200, Y: 200, S: 200 } }, rng0, 0), false);
-  assert.ok(act(s, a, { k: 'alloc', alloc: { K: 1000, Y: 0, S: 0 } }, rng0, 0));
-  act(s, d, { k: 'alloc', alloc: { K: 0, Y: 1400, S: 0 } }, rng0, 0);
+  assert.ok(act(s, a, { k: 'alloc', alloc: { K: 900, Y: 50, S: 50 } }, rng0, 0));
+  assert.ok(act(s, d, { k: 'alloc', alloc: { K: 70, Y: 1260, S: 70 } }, rng0, 0));
   // 直しの2割は増えた後の合計（1000）で計算 → 200まで
-  assert.ok(act(s, a, { k: 'adjust', alloc: { K: 800, Y: 0, S: 200 } }, rng0, 0));
+  assert.equal(act(s, a, { k: 'adjust', alloc: { K: 690, Y: 50, S: 260 } }, rng0, 0), false);
+  assert.ok(act(s, a, { k: 'adjust', alloc: { K: 700, Y: 50, S: 250 } }, rng0, 0));
   act(s, d, { k: 'adjust', alloc: null }, rng0, 0);
   act(s, a, { k: 'pick', unit: 'K' }, rng0, 0);
-  act(s, d, { k: 'pick', unit: 'Y' }, rng0, 0); // 800 vs 700 → a
+  act(s, d, { k: 'pick', unit: 'Y' }, rng0, 0); // 騎700 vs 弓1260→630 → a
   tick(s, rng0, 1e6);
   act(s, a, { k: 'pick', unit: 'S' }, rng0, 1e6);
-  act(s, d, { k: 'pick', unit: 'K' }, rng0, 1e6); // 200 vs 0 → a
+  act(s, d, { k: 'pick', unit: 'K' }, rng0, 1e6); // 槍250 vs 騎70→35 → a
   tick(s, rng0, 2e6);
   assert.equal(s.battle.result.winner, 'a');
   const amt = s.battle.result.amount;
@@ -281,8 +283,8 @@ test('途中参加は観戦者。次の試合からプレイヤー', () => {
   const a = attackerOf(s);
   const d = pids(s).find((x) => x !== a);
   act(s, a, { k: 'target', target: d }, rng0, 0);
-  act(s, a, { k: 'alloc', alloc: { K: 1000, Y: 0, S: 0 } }, rng0, 0);
-  act(s, d, { k: 'alloc', alloc: { K: 1000, Y: 0, S: 0 } }, rng0, 0);
+  act(s, a, { k: 'alloc', alloc: { K: 900, Y: 50, S: 50 } }, rng0, 0);
+  act(s, d, { k: 'alloc', alloc: { K: 900, Y: 50, S: 50 } }, rng0, 0);
   assert.ok(act(s, 'late-1234', { k: 'predict', pick: 'a' }, rng0, 0));
   assert.equal(act(s, a, { k: 'predict', pick: 'a' }, rng0, 0), false); // 戦う人は予想できない
   s.phase = 'gameEnd';
@@ -296,13 +298,13 @@ test('途中参加は観戦者。次の試合からプレイヤー', () => {
 test('ホストの開き直し：保存した状態から、その段階で続ける', () => {
   const s = mk(2);
   const { a, d } = battleWith(s, null);
-  act(s, a, { k: 'alloc', alloc: { K: 1000, Y: 0, S: 0 } }, rng0, 0);
+  act(s, a, { k: 'alloc', alloc: { K: 900, Y: 50, S: 50 } }, rng0, 0);
   const saved = JSON.parse(JSON.stringify(s));
   resume(saved, 50000);
   assert.equal(saved.phase, 'alloc');
   assert.ok(saved.deadline > 50000);
   assert.equal(saved.players.find((p) => p.pid !== 'host').connected, false);
-  assert.ok(act(saved, d, { k: 'alloc', alloc: { K: 0, Y: 0, S: 1000 } }, rng0, 50000));
+  assert.ok(act(saved, d, { k: 'alloc', alloc: { K: 50, Y: 50, S: 900 } }, rng0, 50000));
   assert.equal(saved.phase, 'adjust');
 });
 
