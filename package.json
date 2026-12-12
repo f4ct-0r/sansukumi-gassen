@@ -1,0 +1,17 @@
+{
+  "name": "sante-gassen",
+  "version": "1.0.0",
+  "description": "三手合戦（仮称）",
+  "scripts": {
+    "test": "node --test",
+    "build": "node build-web.js",
+    "e2e": "node e2e/e2e.mjs"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "trystero": "0.27.0"
+  },
+  "type": "module",
+  "private": true
+}
