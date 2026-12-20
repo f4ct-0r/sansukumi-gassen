@@ -3,7 +3,7 @@
 import {
   UNITS, START_TROOPS, TIMERS, DISCONNECT_WAIT,
   effectiveSettings, validateAlloc, validateAdjust, adjustLimit, evenAlloc,
-  resolveRound, battleWinner, stealAmount, rollHazard, dealCard, engunBonus,
+  resolveRound, battleWinner, stealAmount, rollHazard, dealCard, engunBonus, predictBonus,
   ranks, sanitizeName,
 } from './logic.js';
 
@@ -358,13 +358,21 @@ function endBattle(s, winner, rng, now) {
   wp.w++;
   lp.l++;
   const correct = [];
+  const bonus = {};
   for (const [pid, pick] of Object.entries(b.preds)) {
     if (pick === winner) {
       s.hits[pid] = (s.hits[pid] || 0) + 1;
       correct.push(pid);
+      // 兵を持っている観戦者（プレイヤー）は、当たると自分の兵が1%増える
+      const p = findPlayer(s, pid);
+      if (p) {
+        bonus[pid] = predictBonus(p.troops);
+        p.troops += bonus[pid];
+        s.game.bonusTotal = (s.game.bonusTotal || 0) + bonus[pid];
+      }
     }
   }
-  b.result = { winner, amount, correct };
+  b.result = { winner, amount, correct, bonus };
   s.game.log.unshift({ a: b.a, d: b.d, winner: b[winner], amount });
   s.game.log = s.game.log.slice(0, 40);
   setPhase(s, 'battleEnd', now);

@@ -202,6 +202,12 @@ export function dealCard(baseA, baseD, all, rng = Math.random, hazardsOn = true)
   return { holder, id: pool[Math.min(pool.length - 1, Math.floor(rng() * pool.length))] };
 }
 
+// 観戦者の予想が当たったときのご褒美：自分の兵の1%（切り捨て、最低1）
+export const PREDICT_BONUS_RATE = 0.01;
+export function predictBonus(troops) {
+  return Math.max(1, Math.floor(troops * PREDICT_BONUS_RATE));
+}
+
 export function engunBonus(mine, theirs) {
   return Math.max(0, Math.floor((theirs - mine) / 2));
 }

@@ -337,7 +337,10 @@ try {
   const fin = (await getView(host)).final;
   assert.equal(fin.players.length, 3);
   const total = fin.players.reduce((s, p) => s + p.troops, 0);
-  assert.equal(total, 3000);
+  const bonusTotal = await host.evaluate(() => JSON.parse(localStorage.getItem('sante:a:host:' + location.hash.slice(1))).game.bonusTotal || 0);
+  assert.equal(total, 3000 + bonusTotal);
+  assert.ok(bonusTotal > 0, '予想が1回も当たらなかった');
+  ok(`予想が当たった観戦者の兵が増える（合計 +${bonusTotal}）`);
   const g1 = await getView(host);
   for (const p of g1.players) assert.equal(p.left, 0);
   ok(`全員が2回ずつ攻め終えて結果（兵の合計 ${total}）`);

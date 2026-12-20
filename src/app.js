@@ -952,12 +952,15 @@ function predictBox(v) {
   const canPredict = v.phase === 'adjust' || v.phase === 'gunshi';
   if (!canPredict && !b.myPred) return null;
   return h('div', { style: 'margin-top:8px' },
-    h('b', null, 'どちらが勝つ？'),
+    h('b', null, 'どちらが勝つ？',
+      v.seat === 'player' ? h('span', { class: 'pill card', style: 'margin-left:6px', 'data-test': 'pred-bonus' }, `当たれば兵+${L.predictBonus(v.players.find((p) => p.pid === PID).troops)}`) : null),
     h('div', { class: 'split', style: 'margin-top:4px' }, ['a', 'd'].map((s) => h('button', {
       class: 'big' + (b.myPred === s ? ' primary' : ''), 'data-test': 'predict-' + s, disabled: !canPredict,
       on: { click: () => { sfx('click'); session.act({ k: 'predict', pick: s }); } },
     }, nameOf(v, b[s])))),
-    h('div', { class: 'small muted' }, canPredict ? '第一陣が始まるまで変えられます' : '予想を締め切りました', `（予想した人 ${b.predCount}人・あなたの的中 ${v.hits}回）`));
+    h('div', { class: 'small muted' }, canPredict ? '第一陣が始まるまで変えられます' : '予想を締め切りました',
+      v.seat === 'player' ? '（ご褒美は自分の兵の1%）' : '',
+      `（予想した人 ${b.predCount}人・あなたの的中 ${v.hits}回）`));
 }
 
 // ---------- 比べ合いの画面（隊を出した後はこれだけを見せる） ----------
@@ -1167,7 +1170,8 @@ function battleEndPanel(v) {
   return h('div', { class: 'panel center', 'data-test': 'battle-result' },
     h('div', { class: mine || '', style: 'font-family:var(--mincho);font-size:20px' }, mine === 'win' ? 'あなたの勝ち！' : mine === 'lose' ? 'あなたの負け…' : `${nameOf(v, b[winSide])}の勝ち`),
     h('div', null, `${nameOf(v, b[winSide])}が${nameOf(v, b[otherSide(winSide)])}から兵${b.result.amount}を奪いました`),
-    b.myPred ? h('div', { class: 'small' }, predHit ? '予想的中！' : '予想ははずれ') : null);
+    b.myPred ? h('div', { class: predHit ? 'win' : 'small', 'data-test': 'pred-result' },
+      predHit ? (b.result.bonus && b.result.bonus[PID] ? `予想的中！ 兵+${b.result.bonus[PID]}` : '予想的中！') : '予想ははずれ') : null);
 }
 
 function logPanel(v) {
@@ -1256,7 +1260,9 @@ function announce(v, prevKey) {
   } else if (v.phase === 'battleEnd' && b && b.result) {
     const w = b.result.winner;
     const lost = b.role !== 'spec' && b.role !== w;
-    overlay(lost ? '退却' : '勝鬨', `${nameOf(v, b[w])}の勝ち`, `兵 ${b.result.amount} を奪った`, 2400);
+    const myBonus = b.result.bonus && b.result.bonus[PID];
+    const sub2 = `兵 ${b.result.amount} を奪った` + (b.myPred ? (myBonus ? `　予想的中！ あなたの兵+${myBonus}` : b.result.correct.includes(PID) ? '　予想的中！' : '　予想ははずれ') : '');
+    overlay(lost ? '退却' : '勝鬨', `${nameOf(v, b[w])}の勝ち`, sub2, 2400);
     sfx(lost ? 'lose' : 'kachidoki');
   } else if (v.phase === 'gameEnd' && v.final) {
     const top = v.final.players.filter((p) => p.rank === 1).map((p) => p.name).join('・');

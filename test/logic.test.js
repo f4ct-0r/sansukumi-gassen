@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   beats, relation, resolveRound, battleWinner, validateAlloc, validateAdjust, adjustLimit,
   stealAmount, dealCard, ranks, rollHazard, engunBonus, evenAlloc, sanitizeName, NORMAL_CARDS,
-  defaultAttacks, defaultRate, minUnit,
+  defaultAttacks, defaultRate, minUnit, predictBonus,
 } from '../src/logic.js';
 
 const seq = (...xs) => { let i = 0; return () => xs[i++ % xs.length]; };
@@ -193,6 +193,12 @@ test('障害の抽選', () => {
   assert.equal(rollHazard(false, () => 0), null);
   assert.equal(rollHazard(true, seq(0.5)), null);
   assert.equal(rollHazard(true, seq(0.1, 0.9)), 'S');
+});
+
+test('予想のご褒美：自分の兵の1%（切り捨て・最低1）', () => {
+  assert.equal(predictBonus(1000), 10);
+  assert.equal(predictBonus(1299), 12);
+  assert.equal(predictBonus(50), 1);
 });
 
 test('順位（同率）', () => {

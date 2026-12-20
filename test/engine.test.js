@@ -329,3 +329,32 @@ test('設定の検査', () => {
   assert.equal(updateSettings(s, { timer: 'warp' }), false);
   assert.equal(updateSettings(s, { hazards: 'yes' }), false);
 });
+
+test('予想が当たった観戦者（プレイヤー）は兵が1%増える。途中参加の観戦者は回数だけ', () => {
+  const s = mk(3);
+  const { a, d } = battleWith(s, null);
+  const spec = pids(s).find((x) => x !== a && x !== d);
+  join(s, 'late-9999', '遅刻', 0);
+  act(s, a, { k: 'alloc', alloc: { K: 800, Y: 100, S: 100 } }, rng0, 0);
+  act(s, d, { k: 'alloc', alloc: { K: 100, Y: 100, S: 800 } }, rng0, 0);
+  assert.ok(act(s, spec, { k: 'predict', pick: 'a' }, rng0, 0));
+  assert.ok(act(s, 'late-9999', { k: 'predict', pick: 'a' }, rng0, 0));
+  act(s, a, { k: 'adjust', alloc: null }, rng0, 0);
+  act(s, d, { k: 'adjust', alloc: null }, rng0, 0);
+  act(s, a, { k: 'pick', unit: 'K' }, rng0, 0);
+  act(s, d, { k: 'pick', unit: 'Y' }, rng0, 0); // 騎800 vs 弓100 → a
+  tick(s, rng0, 1e6);
+  act(s, a, { k: 'pick', unit: 'Y' }, rng0, 1e6);
+  act(s, d, { k: 'pick', unit: 'S' }, rng0, 1e6); // 弓100 vs 槍800→400 … 槍が負けて400、100<400 → d
+  tick(s, rng0, 2e6);
+  act(s, a, { k: 'pick', unit: 'S' }, rng0, 2e6);
+  act(s, d, { k: 'pick', unit: 'K' }, rng0, 2e6); // 槍100 vs 騎100→50 → a
+  tick(s, rng0, 3e6);
+  assert.equal(s.battle.result.winner, 'a');
+  assert.equal(s.players.find((p) => p.pid === spec).troops, 1010);
+  assert.deepEqual(s.battle.result.bonus, { [spec]: 10 });
+  assert.equal(s.hits['late-9999'], 1);
+  assert.equal(s.watchers.find((p) => p.pid === 'late-9999').troops, 1000); // 兵は増えない（まだ参加していない）
+  const total = s.players.reduce((x, p) => x + p.troops, 0);
+  assert.equal(total, 3000 + s.game.bonusTotal);
+});
